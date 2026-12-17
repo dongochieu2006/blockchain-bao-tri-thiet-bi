@@ -164,11 +164,11 @@ async function applyEvent(ctx,event,replay=false) {
     const index=asset.records.length;
     const [stored]=await ledger.read('get',key,index);
     ensure(stored.digest===hash && Number(stored.performed)===p.at,'Bản ghi và biên nhận không khớp.');
-    const row={...p,index,digest:stored.digest,block};
+    const row={...p,index,digest:stored.digest,block,...(event.proof?{proof:event.proof}:{})};
     asset.records.push(row);
     rows.push(row);
     asset.due=Number((await ledger.read('due',key))[0]);
-    entry={type:'record',...p};
+    entry={type:'record',...p,...(event.proof?{proof:event.proof}:{})};
   }
   if(replay) ensure(event.hash===block.hash,'Dữ liệu chưa khớp với sổ bảo trì.');
   log.events.push({...entry,time,hash:block.hash});
@@ -195,6 +195,9 @@ async function loadLedger(data,check=true) {
 
 // Sổ cục bộ. Ghi phiếu, trừ tồn kho và đóng công việc trong cùng một lần lưu.
 const KEY='cntt4k25.maintenance.v2';
+const PENDING_KEY=KEY+'.hardhatPending';
+const getPending=()=>{const v=localStorage.getItem(PENDING_KEY);return v?JSON.parse(v):null;};
+let recoveringPending=false;
 let ctx,ops,lastSaved=null,busy=false,problem=false,toastTimer;
 let page='overview',selected='',query='',filter='',personFilter='',day='',month='',report={};
 let previous=null,weekOffset=0;
@@ -275,6 +278,7 @@ async function openStore(){
 }
 async function change(fn,manager=false){
   requireWrite(manager);
+  ensure(!getPending()||recoveringPending,'Có phiếu đang chờ xử lý. Hãy dùng nút Khôi phục phiếu chờ trước.');
   const before=structuredClone(ops), len=ctx.ledger.blocks.length;
   try{
     ensure(localStorage.getItem(KEY)===lastSaved,'Dữ liệu đã đổi ở thẻ khác. Tải lại trang trước khi ghi.');
@@ -664,6 +668,7 @@ function reportError(err) {
       el=document.createElement('p'); el.className='error'; el.id='error'; $('#modal .body').append(el);
     }
     el.textContent=message;
+    if(getPending()&&!$('#recover-in-dialog'))el.insertAdjacentHTML('afterend','<div id="recover-in-dialog" class="callout">Có yêu cầu ghi phiếu cần kiểm tra lại. '+button('recoverPending','Khôi phục phiếu chờ','redo')+'</div>');
     el.scrollIntoView({block:'nearest'});
   } else toast(message);
 }
@@ -772,6 +777,7 @@ function render(){
   });
   const views={overview:home,assets:assetPage,history:historyPage,lookup:lookupPage,loans:loanPage,handoffs:handoffPage,jobs:jobPage,calendar:calendarPage,records:recordPage,stock:stockPage,team:teamPage,report:reportPage};
   $('#main').innerHTML=views[page]();
+  if(getPending())$('#main').insertAdjacentHTML('afterbegin','<div class="callout">Có một phiếu đang chờ xác nhận hoặc lưu lại. '+button('recoverPending','Khôi phục phiếu chờ','redo')+'</div>');
   refreshList();
 }
 function finish(msg,dest='',id=''){
@@ -1073,7 +1079,8 @@ function showTicket(id){
   const p=ticket(id),e=p.extra;
   const lines=e?.lines.map(l=>`<div class="between"><span>${esc(l.name)} · ${l.qty} × ${money(l.price)}</span><b>${money(l.price*l.qty)}</b></div>`).join('')||'';
   paper('Phiếu bảo trì',id,p.id,pairs([['Thời điểm thực hiện',dateTime(p.at)],['Thời điểm ghi',dateTime(p.block.time)],['Đơn vị sửa chữa',p.unit],['Kỹ thuật viên',e?.tech],['Công việc',p.work],['Linh kiện',p.part],['Loại công việc',kinds[e?.kind]],['Mã công việc',e?.job]])+
-    (e?'<hr>'+lines+pairs([['Tiền công',money(e.labor)],['Linh kiện',money(materials(p))],['Tổng cộng',cost(p)]]):'<small>Phiếu cũ chưa ghi chi phí.</small>'),
+    (e?'<hr>'+lines+pairs([['Tiền công',money(e.labor)],['Linh kiện',money(materials(p))],['Tổng cộng',cost(p)]]):'<small>Phiếu cũ chưa ghi chi phí.</small>')+
+    (p.proof?'<hr><div class="callout green">Phiếu đã có biên nhận Hardhat khi ghi. Dùng Đối chiếu để kiểm tra lại mạng hiện tại; dữ liệu chi tiết vẫn lưu trên trình duyệt.</div>'+pairs([['Hợp đồng',p.proof.contract],['Người xác nhận',p.proof.author],['Mã giao dịch',p.proof.txHash],['Mã băm phiếu',p.proof.digest]]):'<div class="callout">Phiếu mẫu hoặc phiếu cũ: chỉ có trong sổ cục bộ, chưa được ghi lên Hardhat qua MetaMask.</div>'),
     primary('verify','Đối chiếu',id,'check'),['Kỹ thuật viên','Đại diện đơn vị']);
   attachTicket(p);
 
@@ -1214,7 +1221,7 @@ function ticketForm(id='',jobId='',verify=''){
   const technician=orig?'':(j?field('technician','Kỹ thuật viên',person.name,'readonly'):choose('techId','Kỹ thuật viên',optTech(ops.people.filter(p=>p.active)),person.id));
   const lines=orig?'':`<div class="supply-list wide"></div><div class="between wide">${textBtn('addLine','+ Dùng linh kiện trong kho')}<strong id="ticket-cost">0 ₫</strong></div>`;
   formBox('ticket-form',orig?'Đối chiếu phiếu '+verify:j?'Hoàn tất '+j.id:'Ghi phiếu bảo trì',
-    (orig?`<div class="callout wide">${esc(assetText(orig.id))} · Kiểm tra bản sao, phiếu gốc được giữ nguyên.</div>`:pickAsset(list,j?.asset||id))+
+    (orig?`<div class="callout wide">${esc(assetText(orig.id))} · Kiểm tra bản sao, phiếu gốc được giữ nguyên.</div>`:'<div class="callout wide">Khi ghi phiếu, hãy xác nhận giao dịch trên MetaMask ở mạng Hardhat Localhost. Phiếu và kho được cập nhật sau khi giao dịch thành công.</div>'+pickAsset(list,j?.asset||id))+
     field('ticket','Mã phiếu',ticketNo,'maxlength="32"')+
     (orig?'':choose('kind','Loại công việc',j?[[j.kind,kinds[j.kind]]]:optMap(kinds),j?.kind||'routine'))+
     dateInput('date','Ngày thực hiện',iso(stamp),'max="'+today()+'"')+
@@ -1247,7 +1254,18 @@ async function saveTicket(f,x){
     const p=normalize({...x,id:original.id,at:performed(x),extra:original.extra?{...original.extra,labor:integer(x.labor)}:null});
     const [ok]=await ctx.ledger.read('verify',ChainTools.id(original.id),original.index,digest(p));
     const t=$('#result');t.className='callout '+(ok?'green':'red');
-    t.textContent=ok?'Nội dung khớp với phiếu gốc.':'Nội dung không khớp với phiếu gốc.';
+    if(!ok)t.textContent='Nội dung không khớp với phiếu gốc.';
+    else if(!original.proof)t.textContent='Nội dung khớp với sổ cục bộ. Phiếu cũ chưa có bằng chứng Hardhat.';
+    else {
+      try{
+        ensure(window.BAOTRI_CHAIN&&ChainTools.getAddress(window.BAOTRI_CHAIN.address)===ChainTools.getAddress(original.proof.contract),'Hợp đồng hiện tại không khớp với biên nhận của phiếu.');
+        const chain=chainForPending();await chain.verifyNetwork();
+        const proof=await chain.proof(ChainTools.id(original.ticket));
+        const matches=proof.asset.toLowerCase()===ChainTools.id(original.id).toLowerCase()&&proof.digest.toLowerCase()===digest(p).toLowerCase()&&ChainTools.getAddress(proof.author)===ChainTools.getAddress(original.proof.author);
+        t.className='callout '+(matches?'green':'red');
+        t.textContent=matches?'Nội dung khớp với sổ cục bộ và bằng chứng trên Hardhat.':'Không tìm thấy bằng chứng khớp trên mạng Hardhat hiện tại.';
+      }catch(e){t.className='callout';t.textContent='Nội dung khớp sổ cục bộ; chưa kiểm tra được Hardhat: '+e.message;}
+    }
     t.scrollIntoView({block:'nearest'});return;
   }
   const id=code(x.asset),t=code(x.ticket);
@@ -1270,10 +1288,14 @@ async function saveTicket(f,x){
     }
     const payload={techId:employee.id,tech:employee.name,kind:j?.kind||x.kind,job:j?.id||'',labor:integer(x.labor),lines};
     const partText=[...lines.map(l=>l.name+' × '+l.qty),x.part.trim()].filter(Boolean).join(', ')||'Không thay';
-    await commit({type:'record',id,ticket:t,at,unit:x.unit,work:x.work,part:partText,extra:payload});
+    const event={type:'record',id,ticket:t,at,unit:x.unit,work:x.work,part:partText,extra:payload};
+    const pending=await preparePending(event,j?.id||'');
+    const proof=await submitPending(pending);
+    await commit({...event,proof});
     for(const line of lines)part(line.id).qty-=line.qty;
     if(j){j.status='done';j.ticket=t;j.log.push({t:now(),text:'Hoàn tất · '+t});}
   });
+  localStorage.removeItem(PENDING_KEY);
   finish('Đã ghi phiếu '+t+'.',page==='history'?'':'records');
   showTicket(t);
 }
@@ -1461,11 +1483,12 @@ const wallet=(()=>{
     },
     disconnect(){clear();toast('MetaMask đã ngắt kết nối.');}
   };
-  async function connect(silent=false){
+  async function connect(silent=false,inline=false){
     if(waiting||account)return;
     let p;
     try{p=findProvider();}catch{}
     if(!p){
+      if(inline)throw new Error('Không tìm thấy MetaMask. Hãy bật tiện ích MetaMask trong trình duyệt rồi thử lại.');
       if(!silent)dialog('Chưa tìm thấy MetaMask',`<div class="body">
         <p>Mở trang Live Server trong trình duyệt đã bật tiện ích MetaMask. Bạn vẫn có thể quản lý thiết bị khi chưa kết nối ví.</p>
         <div><a class="wallet-link" href="https://metamask.io/download/" target="_blank" rel="noopener noreferrer">Tải MetaMask từ trang chính thức ↗</a></div>
@@ -1477,7 +1500,7 @@ const wallet=(()=>{
     try{
       const list=await request(p,silent?'eth_accounts':'eth_requestAccounts');
       if(id!==version)return;
-      if(!Array.isArray(list)||!list.length){clear();if(!silent)toast('Chưa chọn tài khoản trong MetaMask.');return;}
+      if(!Array.isArray(list)||!list.length){clear();if(inline)throw Object.assign(new Error('Hãy chọn tài khoản trong MetaMask.'),{code:'NO_ACCOUNT'});if(!silent)toast('Chưa chọn tài khoản trong MetaMask.');return;}
       const addr=ChainTools.getAddress(list[0]),network=chainId(await request(p,'eth_chainId'));
       if(id!==version)return;
       provider=p;
@@ -1485,7 +1508,9 @@ const wallet=(()=>{
       waiting=false;account=addr;chain=network;remember(true);paint();
       if(!silent)toast('Đã kết nối MetaMask · '+shortWallet(addr));
     }catch(err){
-      if(id===version){clear();if(!silent)toast(problemText(err));}
+      console.warn('Kết nối ví không thành công:',err?.message||err?.code||'không xác định');
+      if(id===version){clear();if(!inline&&!silent)toast(problemText(err));}
+      if(inline)throw new Error(err?.code==='NO_ACCOUNT'?err.message:problemText(err));
     }
   }
   function details(){
@@ -1510,10 +1535,89 @@ const wallet=(()=>{
     window.addEventListener('ethereum#initialized',()=>{if(remembered())connect(true);});
   }
   function open(){if(account)details();else void connect();}
+  async function ensureConnected(){
+    if(account)return;
+    ensure(!waiting,'MetaMask đang kết nối. Hãy mở tiện ích để hoàn tất rồi thử lại.');
+    await connect(false,true);
+    ensure(account,'Hãy kết nối MetaMask rồi thử lại.');
+  }
   const snapshot=()=>({account,chain,version});
-  return {start,open,off,snapshot,label,request:(method,params)=>request(provider,method,params)};
+  return {start,open,off,ensureConnected,snapshot,label,request:(method,params)=>request(provider,method,params)};
 })();
 const shortWallet=a=>a.slice(0,6)+'…'+a.slice(-4);
+
+// Mỗi phiếu mới được neo bằng một giao dịch MetaMask vào Hardhat cục bộ.
+// Hồ sơ đầy đủ và kho vẫn ở trình duyệt; bằng chứng ngoài chuỗi chỉ là mã băm.
+function chainForPending(p){
+  const s=wallet.snapshot(),cfg=window.BAOTRI_CHAIN;
+  ensure(s.account,'Hãy kết nối MetaMask trước khi ghi hoặc khôi phục phiếu.');
+  ensure(s.chain==='31337','Hãy chọn mạng Hardhat Localhost (chain ID 31337) trong MetaMask.');
+  ensure(cfg&&cfg.chainId===31337&&/^0x[0-9a-f]{40}$/i.test(cfg.address||''),'Hãy khởi động Hardhat và chạy npm run deploy, rồi tải lại trang.');
+  if(p){
+    ensure(ChainTools.getAddress(s.account)===ChainTools.getAddress(p.account),'Phiếu chờ dùng ví '+shortWallet(p.account)+'. Bạn đang chọn '+shortWallet(s.account)+'. Hãy đổi tài khoản trong MetaMask rồi bấm khôi phục lại.');
+    ensure(ChainTools.getAddress(cfg.address)===ChainTools.getAddress(p.contract),'Địa chỉ hợp đồng đã thay đổi. Cần đối chiếu yêu cầu chờ trước khi tiếp tục.');
+  }
+  return BaoTriChain.create({request:(method,params)=>wallet.request(method,params),tools:ChainTools,config:cfg,account:s.account});
+}
+async function preparePending(event,jobId){
+  await wallet.ensureConnected();
+  const chain=chainForPending();
+  await chain.verifyNetwork();
+  ensure(localStorage.getItem(KEY)===lastSaved,'Dữ liệu đã đổi ở thẻ khác. Tải lại trang trước khi ghi.');
+  const s=wallet.snapshot(),cfg=window.BAOTRI_CHAIN,p=normalize(event);
+  const pending={version:1,base:ChainTools.id(lastSaved||''),account:s.account,contract:cfg.address,
+    event,jobId,ticketKey:ChainTools.id(p.ticket),assetKey:ChainTools.id(p.id),digest:digest(p),txHash:null};
+  localStorage.setItem(PENDING_KEY,JSON.stringify(pending));
+  return pending;
+}
+async function submitPending(p){
+  const chain=chainForPending(p);
+  try{
+    return await chain.record(p,hash=>{
+      p.txHash=hash;
+      localStorage.setItem(PENDING_KEY,JSON.stringify(p));
+    });
+  }catch(e){
+    if((e.code==='REJECTED'&&!p.ambiguous)||e.code==='TX_FAILED'){
+      localStorage.removeItem(PENDING_KEY);
+      throw e;
+    }
+    p.ambiguous=true;
+    localStorage.setItem(PENDING_KEY,JSON.stringify(p));
+    throw new Error((e.message||'Không kiểm tra được giao dịch.')+' Yêu cầu được giữ lại; hãy kết nối lại ví và chọn Khôi phục phiếu chờ.');
+  }
+}
+async function recoverPending(){
+  const p=getPending();
+  ensure(p&&p.version===1&&p.event?.type==='record','Không có phiếu chờ hợp lệ.');
+  const already=ticket(p.event.ticket);
+  if(already?.proof?.digest===p.digest&&already.proof.contract.toLowerCase()===p.contract.toLowerCase()){
+    localStorage.removeItem(PENDING_KEY);if($('#modal').open)closeBox();goto('records');showTicket(p.event.ticket);return;
+  }
+  ensure(ChainTools.id(lastSaved||'')===p.base,'Sổ đã thay đổi sau yêu cầu này. Cần đối chiếu thủ công trước khi khôi phục.');
+  const e=p.event,record=normalize(e);
+  ensure(ChainTools.id(record.ticket)===p.ticketKey&&ChainTools.id(record.id)===p.assetKey&&digest(record)===p.digest,'Phiếu chờ đã bị thay đổi.');
+  ensure(!ticket(e.ticket),'Phiếu đã có trong sổ. Hãy kiểm tra trước khi tiếp tục.');
+  await wallet.ensureConnected();
+  recoveringPending=true;
+  try{
+    await change(async()=>{
+      const j=p.jobId?job(p.jobId):null,employee=tech(e.extra?.techId);
+      ensure(employee?.active,'Kỹ thuật viên không còn hoạt động. Cần đối chiếu phiếu chờ.');
+      checkWork(e.id,employee.id,j?.id);
+      ensure(!p.jobId||j&&j.status==='doing'&&j.asset===e.id,'Trạng thái công việc đã thay đổi. Cần đối chiếu thủ công.');
+      ensure(e.at>(ctx.assets.get(e.id)?.records.at(-1)?.at||0)&&e.at<=now(),errors.BAD_TIME);
+      for(const line of e.extra.lines){const s=part(line.id);ensure(s&&s.qty>=line.qty,'Kho đã thay đổi. Cần đối chiếu phiếu chờ.');}
+      const proof=await submitPending(p);
+      await commit({...e,proof});
+      for(const line of e.extra.lines)part(line.id).qty-=line.qty;
+      if(j){j.status='done';j.ticket=e.ticket;j.log.push({t:now(),text:'Hoàn tất · '+e.ticket});}
+    });
+    localStorage.removeItem(PENDING_KEY);
+  }finally{recoveringPending=false;}
+  if($('#modal').open)closeBox();
+  goto('records');toast('Đã khôi phục phiếu '+e.ticket+'.');showTicket(e.ticket);
+}
 
 // Ký xác nhận bản tóm tắt phiếu. Tách riêng thao tác xem và ký.
 // Chỉ gọi MetaMask khi người dùng bấm nút xác nhận trong hộp thoại.
@@ -1618,6 +1722,7 @@ async function action(el){
   if(act==='wallet')return wallet.open();
   if(act==='walletOff')return wallet.off();
   if(act==='walletRetry'){closeBox();return wallet.open();}
+  if(act==='recoverPending')return recoverPending();
   if(act==='signReview')return reviewSign(v);
   if(act==='signConfirm')return confirmSign(v);
   if(el.dataset.page)return goto(el.dataset.page);
