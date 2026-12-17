@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#08786d">
+  <title>Sổ bảo trì thiết bị · Nhóm 7</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 40 40'%3E%3Crect width='40' height='40' rx='10' fill='%23097769'/%3E%3Cpath d='M20 7 5 15l15 8 15-8zM5 21l15 8 15-8M5 27l15 8 15-8' fill='none' stroke='white' stroke-width='2'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+  <script src="script.js" defer></script>
+</head>
+<body>
+  <aside id="side">
+    <div class="logo">
+      <span class="tile" data-icon="wrench"></span>
+      <div><strong>Sổ bảo trì</strong><small>Quản lý thiết bị</small></div>
+      <button class="only-mobile icon" data-act="menu" aria-label="Đóng trình đơn" data-icon="close"></button>
+    </div>
+    <nav aria-label="Chức năng">
+      <p class="kicker">Vận hành</p>
+      <button data-page="overview"><i data-icon="grid"></i>Tổng quan</button>
+      <button data-page="lookup"><i data-icon="search"></i>Tra cứu</button>
+      <p class="kicker">Quản lý thiết bị</p>
+      <button data-page="assets"><i data-icon="monitor"></i>Danh sách thiết bị</button>
+      <button data-page="handoffs"><i data-icon="handoff"></i>Bàn giao</button>
+      <button data-page="loans"><i data-icon="swap"></i>Mượn trả<span id="loan-count"></span></button>
+      <p class="kicker">Bảo trì</p>
+      <button data-page="jobs"><i data-icon="jobs"></i>Công việc<span id="job-count"></span></button>
+      <button data-page="calendar"><i data-icon="calendar"></i>Lịch bảo trì</button>
+      <button data-page="records"><i data-icon="file"></i>Phiếu bảo trì</button>
+      <p class="kicker">Nguồn lực</p>
+
+      <button data-page="stock"><i data-icon="box"></i>Kho linh kiện</button>
+      <button data-page="team"><i data-icon="team"></i>Kỹ thuật viên</button>
+      <button data-page="report"><i data-icon="chart"></i>Báo cáo chi phí</button>
+    </nav>
+    <div class="side-bottom"><p class="course">Đại học Hải Phòng<br>Nhóm 7 · CNTT4K25</p></div>
+  </aside>
+  <div id="shade" data-act="menu"></div>
+  <div class="workspace">
+    <header>
+      <button class="only-mobile icon" data-act="menu" aria-label="Mở trình đơn" data-icon="menu"></button>
+      <div class="crumb"><span class="desktop">Quản lý thiết bị</span><i class="desktop" data-icon="right"></i><b id="crumb">Tổng quan</b></div>
+      <div class="controls">
+        <span id="date" class="desktop"></span>
+        <button id="wallet" type="button" data-act="wallet" aria-label="Kết nối MetaMask" title="Kết nối MetaMask">
+          <i data-icon="wallet"></i><span>Kết nối MetaMask</span>
+        </button>
+        <button class="icon" id="bell" data-act="alerts" aria-label="Thông báo" title="Thông báo"><i data-icon="bell"></i><span id="n-alerts"></span></button>
+        <button class="icon" id="theme" data-act="theme" aria-label="Đổi giao diện" title="Sáng / tối" data-icon="moon"></button>
+        <label class="role" title="Đổi vai trò trình diễn">
+          <i data-icon="user"></i>
+          <select id="role" aria-label="Vai trò trình diễn">
+            <option value="both">Toàn quyền</option>
+            <option value="admin">Quản trị viên</option>
+            <option value="tech">Kỹ thuật viên</option>
+            <option value="view">Chỉ xem</option>
+          </select>
+        </label>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <div class="loading"><span class="loader"></span>Đang mở sổ bảo trì…</div>
+    </main>
+  </div>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div id="toast" role="status"></div>
+  <noscript>Vui lòng bật JavaScript để sử dụng sổ bảo trì.</noscript>
+</body>
+</html>
